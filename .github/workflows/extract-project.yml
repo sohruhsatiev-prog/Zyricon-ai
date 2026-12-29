@@ -1,0 +1,89 @@
+
+name: Extract Zyricon Project
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract ZIP
+        run: |
+          python3 - <<'PY'
+          from zipfile import ZipFile
+          from pathlib import Path, PurePosixPath
+          import shutil
+
+          archive = Path("Zyricon-deployment-and-android-project.zip")
+          output = Path("inspected-project")
+
+          if not archive.exists():
+              raise SystemExit("ZIP archive not found")
+
+          if output.exists():
+              shutil.rmtree(output)
+          output.mkdir()
+
+          blocked = {
+              ".git", ".gradle", ".idea", "build",
+              "node_modules", "__pycache__", ".venv"
+          }
+          secret_names = {
+              "local.properties", "gradle.properties"
+          }
+          secret_extensions = {
+              ".jks", ".keystore", ".p12", ".pfx",
+              ".pem", ".key"
+          }
+
+          count = 0
+
+          with ZipFile(archive) as z:
+              for item in z.infolist():
+                  p = PurePosixPath(item.filename)
+
+                  if item.is_dir():
+                      continue
+                  if p.is_absolute() or ".." in p.parts:
+                      continue
+                  if any(x.lower() in blocked for x in p.parts):
+                      continue
+                  if p.name.lower() in secret_names:
+                      continue
+                  if p.name.lower().startswith(".env"):
+                      continue
+                  if p.suffix.lower() in secret_extensions:
+                      continue
+                  if any(x in p.name.lower() for x in
+                         ("secret", "credential", "apikey", "api_key")):
+                      continue
+
+                  target = output.joinpath(*p.parts)
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  target.write_bytes(z.read(item))
+                  print("Extracted:", p)
+                  count += 1
+
+          print("Total files:", count)
+
+          if count == 0:
+              raise SystemExit("No project files extracted")
+          PY
+
+      - name: Commit extracted files
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add inspected-project
+          git diff --cached --quiet || (
+            git commit -m "Extract Zyricon Android project"
+            git push
+          )
